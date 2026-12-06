@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: fixture-ci
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PG_GUARD_TEST_DSN: postgresql://postgres:fixture-ci@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Lean 4.35.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build and audit Lean proofs
+        working-directory: lean
+        run: |
+          test "$(cat lean-toolchain)" = leanprover/lean4:v4.35.0
+          lake build
+          test -x .lake/build/bin/pg_guard_lean
+          lake env lean -DwarningAsError=true PgMcpGuard/AxiomCheck.lean
+
+      - name: Verify the Lean axiom audit rejects an injected axiom
+        working-directory: lean
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'rm -f AxiomNegative.lean negative.log' EXIT
+          python3 - <<'PY'
+          from pathlib import Path
+          src = Path("PgMcpGuard/AxiomCheck.lean").read_text(encoding="utf-8")
+          Path("AxiomNegative.lean").write_text(
+              src.replace("section AutomatedAudit", "axiom PgMcpGuard.injectedUnauthorized : False\n\nsection AutomatedAudit", 1),
+              encoding="utf-8",
+          )
+          PY
+          if lake env lean -DwarningAsError=true AxiomNegative.lean > negative.log 2>&1; then
+            cat negative.log
+            exit 1
+          fi
+          grep -F 'unapproved axiom' negative.log
+
+      - name: Install MCP server and test tools
+        run: python -m pip install . 'mcp==2.3.0' pytest ruff
+
+      - name: Ruff
+        run: ruff check .
+
+      - name: Unit and adversarial SQL, policy, audit, and deadline tests
+        env:
+          PG_GUARD_LEAN_BIN: lean/.lake/build/bin/pg_guard_lean
+        run: python -m pytest -q tests --ignore=tests/test_pg18_integration.py --ignore=tests/test_stdio.py
+
+      - name: Installed stdio MCP client
+        shell: bash
+        run: |
+          guard_bin="$(command -v pg-mcp-governance-guard)"
+          test -x "$guard_bin"
+          PG_GUARD_STDIO_BIN="$guard_bin" python -m pytest -q tests/test_stdio.py
+
+      - name: Lean-Python parity and digest sabotage
+        run: |
+          pg-mcp-governance-guard compare-parity --lean-bin lean/.lake/build/bin/pg_guard_lean
+          python -m pytest -q tests/test_policy.py -k sabotage
+
+      - name: Live PG18 fixture, privileges, bounds, catalog locks, and cancellation
+        run: python -m pytest -q tests/test_pg18_integration.py

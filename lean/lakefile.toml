@@ -1,0 +1,12 @@
+name = "PgMcpGuard"
+version = "0.1.0"
+defaultTargets = ["PgMcpGuard", "pg_guard_lean"]
+moreLeanArgs = ["-DwarningAsError=true"]
+moreLeancArgs = ["-Os"]
+
+[[lean_lib]]
+name = "PgMcpGuard"
+
+[[lean_exe]]
+name = "pg_guard_lean"
+root = "Main"

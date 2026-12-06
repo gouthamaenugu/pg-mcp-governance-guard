@@ -1,3 +1,93 @@
 # pg-mcp-governance-guard
 
-Formally verified PostgreSQL 18 SQL Capability & Governance Guard MCP Server — differentiated from generic template MCP toolboxes by pure core Lean 4 (`v4.35.0`) soundness proofs for delegated-identity privilege containment, read-only transaction isolation, strict `EXPLAIN` vs. `EXPLAIN ANALYZE` separation, and fail-closed SQL parsing.
+`pg-mcp-governance-guard` is a formally verified PostgreSQL 18 SQL capability and governance policy kernel over MCP (`stdio`), combining a pure core Lean 4 (`v4.35.0`) authorization kernel, fail-closed `pglast` (`libpg_query` PostgreSQL 18.6) AST normalization, lock-synchronized live catalog verification, native PostgreSQL 18 delegated role containment, and crash-consistent SHA-256 audit logging.
+
+## Positioning vs. Generic MCP Database Toolboxes
+
+Tools such as Google's *MCP Toolbox for Databases* focus on YAML-configured SQL templates, connection pooling, and telemetry, treating authorization primarily as deployment configuration. `pg-mcp-governance-guard` provides a **formally verified SQL capability and governance kernel** that runs standalone or wraps an upstream toolbox adapter:
+
+- **Launch-bound identity & method-derived ceilings:** The MCP server binds one `session_principal` at startup (`--principal` or `PG_GUARD_PRINCIPAL`) and derives the capability ceiling from server dispatch (`run_governed_query` -> `ReadOnly`, `explain_query_plan` -> `PlanOnly`). Conflicting caller-supplied `principal`, `tool_id`, or `verify_audit_log` path arguments deny immediately before touching PostgreSQL.
+- **Strict `EXPLAIN` vs. `EXPLAIN ANALYZE` separation:** In PostgreSQL, `EXPLAIN ANALYZE` executes the underlying statement. The guard uses `pglast==8.9` (`libpg_query` PG 18.6) — catching omitted-argument nodes such as `EXPLAIN ANALYZE`, `EXPLAIN ANALYSE`, and `EXPLAIN (ANALYZE)` where `opt.arg is None`, as well as duplicate/extra options (`EXPLAIN (FORMAT JSON, FORMAT TEXT)`) that PostgreSQL 18 itself accepts — and compiles `PlanOnly` exclusively through one server-owned `EXPLAIN (FORMAT JSON) <canonical_select>` statement.
+- **Zero-TOCTOU DDL synchronization & independent PG18 grants:** Inside each `BEGIN READ ONLY` transaction, the guard sets `SET LOCAL ROLE`, `SET LOCAL search_path = pg_catalog`, `lock_timeout`, and `statement_timeout`, acquires `LOCK TABLE <schema.rel> IN ACCESS SHARE MODE` on approved `ONLY` base tables to block concurrent DDL, verifies the live catalog revision hash and privilege manifest, enforces server-side `octet_length(row_to_json(_q)::text)` byte bounds prior to wire transfer, and leaves `mcp_authenticator` (`NOINHERIT`) with zero schema/table privileges on `RESET ROLE`.
+
+### Worked Examples (`check-sql`)
+
+```sh
+# Allowed ReadOnly query (principal=support -> role_support_ro)
+pg-mcp-governance-guard check-sql --principal support \
+  "SELECT id, customer FROM app_public.orders ORDER BY id"
+# -> {"approved_relations": ["app_public.orders"], "decision": "ALLOW", "delegated_role": "role_support_ro", "effective_cap": "ReadOnly", "execution_mode": "ReadOnlySelect", ...}
+
+# Denied EXPLAIN ANALYZE (even under explain_query_plan)
+pg-mcp-governance-guard check-sql --principal support --method explain_query_plan \
+  "EXPLAIN (ANALYZE, BUFFERS) DELETE FROM app_public.orders"
+# -> {"decision": "DENY", "denied_reasons": ["explain_options"], "effective_cap": "None", "execution_mode": "Denied", "exit_code": 1, ...}
+```
+
+## Formal Verification Core
+
+[`lean/`](lean/) uses pure core Lean 4 pinned to `leanprover/lean4:v4.35.0` with zero external Lean packages and zero Mathlib (`"packages": []` in [Lake manifest](lean/lake-manifest.json)).
+
+```sh
+cd lean
+lake build
+lake env lean -DwarningAsError=true PgMcpGuard/AxiomCheck.lean
+```
+
+`lake build` compiles `PgMcpGuard` and the native parity executable `pg_guard_lean` with `-DwarningAsError=true`. [`AxiomCheck.lean`](lean/PgMcpGuard/AxiomCheck.lean) audits 562 `PgMcpGuard` constants, 4,022 transitive dependencies, and 22 required/negative theorems; all depend strictly on `{propext, Quot.sound, Classical.choice}` (`capability_lattice_order` uses zero axioms) with `0 sorry`. CI also injects an unauthorized axiom to verify build rejection.
+
+| Theorem | What it establishes |
+| --- | --- |
+| [`delegated_identity_containment`](lean/PgMcpGuard/Proofs.lean#L252) | Every `ALLOW` decision implies an authenticated, unexpired caller, non-privileged delegated role in `allowedRoles`, `effectiveCap ≤ callerCap ⊓ toolCap ⊓ policyCap`, `referencedRelations ⊆ callerRelations ∩ catalogRelations`, and live catalog revision match. |
+| [`read_only_side_effect_freedom`](lean/PgMcpGuard/Proofs.lean#L316) | Any `Mutating`, `Unknown`, `unknownAstNodes ≠ []`, or `sideEffectFlags ≠ []` input evaluates to `.DENY`. |
+| [`explain_vs_explain_analyze_separation`](lean/PgMcpGuard/Proofs.lean#L434) | `EXPLAIN` with `analyze` / disallowed options forces `.DENY` under `PlanOnly` and `ReadOnly`; valid `EXPLAIN` (`[]` or `["format=json"]`) compiles solely to `.PlanOnlyExplainJson` under `explain_query_plan` and never `.ReadOnlySelect`. |
+| [`fail_closed_default`](lean/PgMcpGuard/Proofs.lean#L469) | `empty`, `parse_error`, `multi_statement`, unknown AST nodes, principal/tool mismatches, catalog drift, and expired leases unconditionally return `.DENY`. |
+| [`naive_explain_prefix_counterexample`](lean/PgMcpGuard/Proofs.lean#L535) | Constructive proof that `naiveExplainPrefix "EXPLAIN (ANALYZE, BUFFERS) DELETE FROM orders"` returns `true` while `authorize` returns `.DENY`. |
+| [`writable_cte_denied`](lean/PgMcpGuard/NegativeFixtures.lean#L75), [`explain_analyze_false_denied`](lean/PgMcpGuard/NegativeFixtures.lean#L107) & [`set_config_volatile_fn_denied`](lean/PgMcpGuard/NegativeFixtures.lean#L121) | Negative-control theorems blocking writable CTEs, explicit `EXPLAIN (ANALYZE false)`, `set_config(...)`, multi-statement smuggling, restricted tables, and superuser roles. |
+
+## Baseline Comparison
+
+`pg-mcp-governance-guard run-comparison` evaluates 9 labeled SQL governance requests across a naive string-prefix guard, a fixed single-parameter order lookup template baseline, and `pg-mcp-governance-guard` (separating requests outside the template's domain from policy denials):
+
+| Evaluator | Cases | Allowed | Policy Denied | Unrepresentable by Template | False Allows | Observed Latency |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Naive Prefix Guard | 9 | 8 | 1 | 0 | **5** | ~4,083 ns |
+| Fixed-Template Baseline | 9 | 1 | 1 | 7 | 0 | ~2,459 ns |
+| **`pg-mcp-governance-guard`** | **9** | **4** | **5** | **0** | **0** | **~1.03 ms** |
+
+An upstream *MCP Toolbox for Databases* deployment can wrap `pg-mcp-governance-guard` via an application adapter bound to the authenticated principal so that AST gating, physical-table `ACCESS SHARE` locking, live catalog checks, bounded execution, and durable audit logging compose inside the same PostgreSQL transaction.
+
+## Local & Live PostgreSQL 18 Reproduction
+
+### Offline Tests, Ruff, Parity & Stdio
+
+```sh
+python3 -m pip install -e . 'mcp==2.3.0' pytest ruff
+ruff check .
+PG_GUARD_STDIO_BIN="$(command -v pg-mcp-governance-guard)" \
+  PG_GUARD_LEAN_BIN="$PWD/lean/.lake/build/bin/pg_guard_lean" \
+  python3 -m pytest -q tests --ignore=tests/test_pg18_integration.py
+pg-mcp-governance-guard compare-parity --lean-bin lean/.lake/build/bin/pg_guard_lean
+pg-mcp-governance-guard run-comparison
+```
+
+### Live PostgreSQL 18 Integration (`postgres:18`, 24 Integration Tests / 159 Total)
+
+```sh
+docker run -d --rm --name pg18-guard --memory=512m \
+  -e POSTGRES_PASSWORD=fixture-ci -p 15432:5432 postgres:18
+export PG_GUARD_TEST_DSN=postgresql://postgres:fixture-ci@127.0.0.1:15432/postgres
+export PG_GUARD_AUTH_PASSWORD=s5-integration-fixture
+PG_GUARD_STDIO_BIN="$(command -v pg-mcp-governance-guard)" \
+  PG_GUARD_LEAN_BIN="$PWD/lean/.lake/build/bin/pg_guard_lean" \
+  python3 -m pytest -v tests
+docker rm -f pg18-guard
+```
+
+The live PostgreSQL 18.7 integration suite initializes `mcp_fixture_owner`, revokes `PUBLIC` database/schema privileges, provisions `NOINHERIT` `mcp_authenticator` with `SET`-only membership to disjoint `role_support_ro` (`app_public.orders` only) and `role_analyst_ro` (`orders` + `order_metrics`), rejects 19 privilege-manifest mutations (unexpected role flags, transitive edges, grants, or object owners), blocks concurrent `ALTER TABLE` during execution via `ACCESS SHARE` locks, fails closed on `CATALOG_DRIFT_DENIED`, prevents 1 MiB cell wire allocation via server-side `octet_length` checks (`RESULT_BYTES_EXCEEDED`), enforces row/plan caps, and cleans up cancelled queries (`TIMEOUT`). See [CI workflow](.github/workflows/ci.yml).
+
+## Scope & Trust Boundaries
+
+- **AST & Catalog Boundary:** Lean proofs verify privilege and execution-mode containment over normalized IR (`NormalizedIR`) and an approved `CatalogSnapshot`; live execution supports ordinary non-partitioned, non-inherited, non-RLS base tables (`relkind = 'r'`) with approved built-in column types and `ONLY`-scoped table references.
+- **Shared Authenticator Authority:** `mcp_authenticator` holds `SET ROLE` permission across configured delegated roles within its instance; independent isolation between principals relies on launch-bound `session_principal`, `SET LOCAL ROLE`, and `NOINHERIT` zero-direct-privilege enforcement (`RESET ROLE` fails with `permission denied`).
+- **Audit Checkpoint Boundary:** `AuditLog` (`PG_GUARD_AUDIT_LOG`, `PG_GUARD_AUDIT_HEAD`) orders `fsync(log)` -> `fsync(tmp)` -> `os.replace(tmp, head)` -> `fsync(head_dir)` before returning results and heals `partial_tail` or `log_ahead_of_head` crashes while rejecting log-only truncation (`AUDIT_CHAIN_CORRUPT`); defending against joint tampering of both files requires storing `PG_GUARD_AUDIT_HEAD` on separately protected/WORM storage.
