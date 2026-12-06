@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import shutil
-import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -182,12 +181,14 @@ def test_retrieval_cancellation_releases_session(fixture):
 def test_installed_stdio_retrieval_cancellation_releases_backend(fixture, tmp_path):
     snapshot, auth_dsn = fixture
     installed = os.getenv("PG_GUARD_STDIO_BIN") or shutil.which("pg-mcp-governance-guard")
-    args = [] if installed else ["-m", "pg_mcp_governance_guard"]
+    assert installed and os.path.isfile(installed) and os.access(installed, os.X_OK), (
+        "Set PG_GUARD_STDIO_BIN or install pg-mcp-governance-guard on PATH"
+    )
     snap_file = tmp_path / "approved.json"
     snap_file.write_text(json.dumps(snapshot.dump()) + "\n", encoding="utf-8")
     audit_log = tmp_path / "audit.jsonl"
     audit_head = tmp_path / "audit.head.json"
-    args += [
+    args = [
         "serve",
         "--principal",
         "support",
@@ -201,7 +202,7 @@ def test_installed_stdio_retrieval_cancellation_releases_backend(fixture, tmp_pa
         "450",
     ]
     params = StdioServerParameters(
-        command=installed or sys.executable,
+        command=installed,
         args=args,
         env={
             "PYTHONDONTWRITEBYTECODE": "1",
@@ -250,21 +251,24 @@ def test_installed_stdio_retrieval_cancellation_releases_backend(fixture, tmp_pa
             stop_observer.set()
             thread.join(timeout=2)
             assert timed_out.is_error and "TIMEOUT" in timed_out.content[0].text
+            assert observed_pids, "Expected PG18 observer to catch active FETCH before cancellation"
+            cancelled_pid = observed_pids[0]
+            # Verify backend release while the stdio server remains open (before EOF teardown).
+            deadline = time.monotonic() + 2.0
+            with psycopg.connect(DSN, autocommit=True) as obs:
+                while time.monotonic() < deadline:
+                    alive = obs.execute(
+                        "SELECT 1 FROM pg_stat_activity WHERE pid = %s", (cancelled_pid,)
+                    ).fetchall()
+                    if not alive:
+                        break
+                    await asyncio.sleep(0.02)
+                else:
+                    raise AssertionError(
+                        f"Cancelled backend PID {cancelled_pid} remained active before EOF"
+                    )
 
     asyncio.run(asyncio.wait_for(exercise(), timeout=15))
-    assert observed_pids, "Expected PG18 observer to catch active FETCH before cancellation"
-    cancelled_pid = observed_pids[0]
-    deadline = time.monotonic() + 2.0
-    with psycopg.connect(DSN, autocommit=True) as obs:
-        while time.monotonic() < deadline:
-            alive = obs.execute(
-                "SELECT 1 FROM pg_stat_activity WHERE pid = %s", (cancelled_pid,)
-            ).fetchall()
-            if not alive:
-                break
-            time.sleep(0.02)
-        else:
-            raise AssertionError(f"Cancelled backend PID {cancelled_pid} remained active")
     events = [json.loads(line) for line in audit_log.read_text(encoding="utf-8").splitlines()]
     assert [(e["auth_decision"], e["exec_outcome"]) for e in events] == [
         ("ALLOW", "SUCCESS"),
