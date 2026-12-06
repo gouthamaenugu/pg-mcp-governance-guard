@@ -152,3 +152,21 @@ def test_timeout_releases_session_and_locks(fixture):
             ex.execute(ir, "role_support_ro")
         admin.rollback()
     assert Executor(dsn, snapshot).execute(ir, "role_support_ro")["rows"]
+
+
+def test_retrieval_cancellation_releases_session(fixture):
+    snapshot, dsn = fixture
+    aliases = [f"o{i}" for i in range(22)]
+    joins = ", ".join(f"app_public.orders {alias}" for alias in aliases)
+    slow_sql = (
+        f"SELECT o0.id, length(lower(o0.customer)) AS n FROM {joins} ORDER BY o0.id DESC"
+    )
+    ir = normalize(slow_sql, "ReadOnly", snapshot)
+    ex = Executor(dsn, snapshot, Limits(lock_ms=1000, deadline_ms=200))
+    with pytest.raises(Denied, match="TIMEOUT"):
+        ex.execute(ir, "role_support_ro")
+    clean = normalize("select id from app_public.orders order by id", "ReadOnly", snapshot)
+    assert Executor(dsn, snapshot).execute(clean, "role_support_ro")["rows"] == [
+        {"id": 1},
+        {"id": 2},
+    ]

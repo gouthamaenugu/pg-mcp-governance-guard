@@ -8,7 +8,7 @@ Tools such as Google's *MCP Toolbox for Databases* focus on YAML-configured SQL 
 
 - **Launch-bound identity & method-derived ceilings:** The MCP server binds one `session_principal` at startup (`--principal` or `PG_GUARD_PRINCIPAL`) and derives the capability ceiling from server dispatch (`run_governed_query` -> `ReadOnly`, `explain_query_plan` -> `PlanOnly`). Conflicting caller-supplied `principal`, `tool_id`, or `verify_audit_log` path arguments deny immediately before touching PostgreSQL.
 - **Strict `EXPLAIN` vs. `EXPLAIN ANALYZE` separation:** In PostgreSQL, `EXPLAIN ANALYZE` executes the underlying statement. The guard uses `pglast==8.9` (`libpg_query` PG 18.6) — catching omitted-argument nodes such as `EXPLAIN ANALYZE`, `EXPLAIN ANALYSE`, and `EXPLAIN (ANALYZE)` where `opt.arg is None`, as well as duplicate/extra options (`EXPLAIN (FORMAT JSON, FORMAT TEXT)`) that PostgreSQL 18 itself accepts — and compiles `PlanOnly` exclusively through one server-owned `EXPLAIN (FORMAT JSON) <canonical_select>` statement.
-- **Zero-TOCTOU DDL synchronization & independent PG18 grants:** Inside each `BEGIN READ ONLY` transaction, the guard sets `SET LOCAL ROLE`, `SET LOCAL search_path = pg_catalog`, `lock_timeout`, and `statement_timeout`, acquires `LOCK TABLE <schema.rel> IN ACCESS SHARE MODE` on approved `ONLY` base tables to block concurrent DDL, verifies the live catalog revision hash and privilege manifest, enforces server-side `octet_length(row_to_json(_q)::text)` byte bounds prior to wire transfer, and leaves `mcp_authenticator` (`NOINHERIT`) with zero schema/table privileges on `RESET ROLE`.
+- **Zero-TOCTOU DDL synchronization & independent PG18 grants:** Inside each `BEGIN READ ONLY` transaction, the guard sets `SET LOCAL ROLE`, `SET LOCAL search_path = pg_catalog`, `lock_timeout`, and `statement_timeout`, acquires `LOCK TABLE <schema.rel> IN ACCESS SHARE MODE` on approved `ONLY` physical tables to block conflicting DDL (such as `ALTER TABLE` on those locked relations) until transaction rollback, verifies the live catalog revision hash and privilege manifest, enforces server-side `octet_length(row_to_json(_q)::text)` byte bounds prior to wire transfer, and keeps `mcp_authenticator` (`NOINHERIT`) with zero schema/table privileges (`RESET ROLE` restores `mcp_authenticator`, after which reads fail with `permission denied`).
 
 ### Worked Examples (`check-sql`)
 
@@ -55,7 +55,7 @@ lake env lean -DwarningAsError=true PgMcpGuard/AxiomCheck.lean
 | Fixed-Template Baseline | 9 | 1 | 1 | 7 | 0 | ~2,459 ns |
 | **`pg-mcp-governance-guard`** | **9** | **4** | **5** | **0** | **0** | **~1.03 ms** |
 
-An upstream *MCP Toolbox for Databases* deployment can wrap `pg-mcp-governance-guard` via an application adapter bound to the authenticated principal so that AST gating, physical-table `ACCESS SHARE` locking, live catalog checks, bounded execution, and durable audit logging compose inside the same PostgreSQL transaction.
+As a proposed adapter design (not integration-tested against an upstream Toolbox binary), a Google *MCP Toolbox for Databases* deployment could delegate requests to an `pg-mcp-governance-guard` instance already bound to the authenticated principal: authorization -> `BEGIN READ ONLY` / `SET LOCAL ROLE` / `ACCESS SHARE` locks / live catalog & privilege verification / bounded execution / `ROLLBACK` -> durable `fsync`ed audit append & checkpoint update -> client acknowledgment.
 
 ## Local & Live PostgreSQL 18 Reproduction
 
@@ -71,7 +71,7 @@ pg-mcp-governance-guard compare-parity --lean-bin lean/.lake/build/bin/pg_guard_
 pg-mcp-governance-guard run-comparison
 ```
 
-### Live PostgreSQL 18 Integration (`postgres:18`, 24 Integration Tests / 159 Total)
+### Live PostgreSQL 18 Integration (`postgres:18`, 25 Integration Tests / 160 Total)
 
 ```sh
 docker run -d --rm --name pg18-guard --memory=512m \
@@ -84,10 +84,10 @@ PG_GUARD_STDIO_BIN="$(command -v pg-mcp-governance-guard)" \
 docker rm -f pg18-guard
 ```
 
-The live PostgreSQL 18.7 integration suite initializes `mcp_fixture_owner`, revokes `PUBLIC` database/schema privileges, provisions `NOINHERIT` `mcp_authenticator` with `SET`-only membership to disjoint `role_support_ro` (`app_public.orders` only) and `role_analyst_ro` (`orders` + `order_metrics`), rejects 19 privilege-manifest mutations (unexpected role flags, transitive edges, grants, or object owners), blocks concurrent `ALTER TABLE` during execution via `ACCESS SHARE` locks, fails closed on `CATALOG_DRIFT_DENIED`, prevents 1 MiB cell wire allocation via server-side `octet_length` checks (`RESULT_BYTES_EXCEEDED`), enforces row/plan caps, and cleans up cancelled queries (`TIMEOUT`). See [CI workflow](.github/workflows/ci.yml).
+The live PostgreSQL 18.7 integration suite initializes `mcp_fixture_owner`, revokes `PUBLIC` database/schema privileges, provisions `NOINHERIT` `mcp_authenticator` with `SET`-only membership to disjoint `role_support_ro` (`app_public.orders` only) and `role_analyst_ro` (`orders` + `order_metrics`), rejects 19 privilege-manifest mutations (unexpected role flags, transitive edges, grants, or object owners), blocks conflicting column renames on locked `ONLY` tables, fails closed on `CATALOG_DRIFT_DENIED`, prevents 1 MiB cell wire allocation via server-side `octet_length` checks (`RESULT_BYTES_EXCEEDED`), enforces row and response-level `max_plan_bytes` caps, and cleans up cancelled queries during lock wait and active execution/retrieval (`TIMEOUT`). See [CI workflow](.github/workflows/ci.yml).
 
 ## Scope & Trust Boundaries
 
-- **AST & Catalog Boundary:** Lean proofs verify privilege and execution-mode containment over normalized IR (`NormalizedIR`) and an approved `CatalogSnapshot`; live execution supports ordinary non-partitioned, non-inherited, non-RLS base tables (`relkind = 'r'`) with approved built-in column types and `ONLY`-scoped table references.
-- **Shared Authenticator Authority:** `mcp_authenticator` holds `SET ROLE` permission across configured delegated roles within its instance; independent isolation between principals relies on launch-bound `session_principal`, `SET LOCAL ROLE`, and `NOINHERIT` zero-direct-privilege enforcement (`RESET ROLE` fails with `permission denied`).
+- **AST, Catalog & Size Bounds:** Lean proofs verify privilege and execution-mode containment over normalized IR (`NormalizedIR`) and an approved `CatalogSnapshot`; live execution supports ordinary non-partitioned, non-inherited, non-RLS base tables (`relkind = 'r'`) with approved built-in column types and `ONLY`-scoped table references. While row payloads are bounded pre-wire inside PostgreSQL (`octet_length`), `max_plan_bytes` (`65536` default) is a response-size guard measured on the UTF-8 `EXPLAIN (FORMAT JSON)` string returned by `fetchone()`.
+- **Shared Authenticator Authority:** `mcp_authenticator` holds `SET ROLE` permission across configured delegated roles within its instance; independent isolation between principals relies on launch-bound `session_principal`, `SET LOCAL ROLE`, and `NOINHERIT` zero-direct-privilege enforcement (`RESET ROLE` restores `mcp_authenticator`, after which table reads fail with `permission denied`).
 - **Audit Checkpoint Boundary:** `AuditLog` (`PG_GUARD_AUDIT_LOG`, `PG_GUARD_AUDIT_HEAD`) orders `fsync(log)` -> `fsync(tmp)` -> `os.replace(tmp, head)` -> `fsync(head_dir)` before returning results and heals `partial_tail` or `log_ahead_of_head` crashes while rejecting log-only truncation (`AUDIT_CHAIN_CORRUPT`); defending against joint tampering of both files requires storing `PG_GUARD_AUDIT_HEAD` on separately protected/WORM storage.
