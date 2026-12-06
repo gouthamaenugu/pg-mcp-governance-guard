@@ -9,7 +9,7 @@ import psycopg
 from .audit import AuditLog
 from .catalog import FIXTURE_CATALOG, CatalogSnapshot, Denied
 from .comparison import run_comparison
-from .executor import Executor, init_fixture, verify_privileges
+from .executor import Executor, Limits, init_fixture, verify_privileges
 from .models import PolicyConfig
 from .policy import compare_parity, parity_cases
 from .server import Guard, authorize, serve
@@ -31,6 +31,11 @@ def parser():
             p.add_argument("--cluster-alias", default=os.getenv("PG_GUARD_CLUSTER", "postgres"))
             p.add_argument("--audit-log", default=os.getenv("PG_GUARD_AUDIT_LOG", "audit.jsonl"))
             p.add_argument("--audit-head", default=os.getenv("PG_GUARD_AUDIT_HEAD"))
+            p.add_argument(
+                "--deadline-ms",
+                type=int,
+                default=int(os.getenv("PG_GUARD_DEADLINE_MS", str(Limits().deadline_ms))),
+            )
         else:
             p.add_argument("sql")
             p.add_argument("--role")
@@ -84,7 +89,11 @@ def main(argv=None):
                 dsn = os.getenv("PG_GUARD_DSN")
                 if dsn and not a.snapshot:
                     raise Denied("approved_snapshot_required")
-                execute = Executor(dsn, config.catalog_snapshot) if dsn else None
+                execute = (
+                    Executor(dsn, config.catalog_snapshot, Limits(deadline_ms=a.deadline_ms))
+                    if dsn
+                    else None
+                )
                 serve(Guard(config, AuditLog(a.audit_log, a.audit_head), execute, a.cluster_alias))
                 return 0
             role = a.role

@@ -4,7 +4,7 @@
 
 ## Positioning vs. Generic MCP Database Toolboxes
 
-Tools such as Google's *MCP Toolbox for Databases* focus on YAML-configured SQL templates, connection pooling, and telemetry, treating authorization primarily as deployment configuration. `pg-mcp-governance-guard` provides a **formally verified SQL capability and governance kernel** that runs standalone or wraps an upstream toolbox adapter:
+Tools such as Google's *MCP Toolbox for Databases* focus on YAML-configured SQL templates, connection pooling, and telemetry, treating authorization primarily as deployment configuration. `pg-mcp-governance-guard` runs standalone over MCP (`stdio`) as a **formally verified SQL capability and governance kernel**; a proposed adapter design (not integration-tested against an upstream Toolbox binary) would let an upstream Toolbox deployment delegate requests to it:
 
 - **Launch-bound identity & method-derived ceilings:** The MCP server binds one `session_principal` at startup (`--principal` or `PG_GUARD_PRINCIPAL`) and derives the capability ceiling from server dispatch (`run_governed_query` -> `ReadOnly`, `explain_query_plan` -> `PlanOnly`). Conflicting caller-supplied `principal`, `tool_id`, or `verify_audit_log` path arguments deny immediately before touching PostgreSQL.
 - **Strict `EXPLAIN` vs. `EXPLAIN ANALYZE` separation:** In PostgreSQL, `EXPLAIN ANALYZE` executes the underlying statement. The guard uses `pglast==8.9` (`libpg_query` PG 18.6) — catching omitted-argument nodes such as `EXPLAIN ANALYZE`, `EXPLAIN ANALYSE`, and `EXPLAIN (ANALYZE)` where `opt.arg is None`, as well as duplicate/extra options (`EXPLAIN (FORMAT JSON, FORMAT TEXT)`) that PostgreSQL 18 itself accepts — and compiles `PlanOnly` exclusively through one server-owned `EXPLAIN (FORMAT JSON) <canonical_select>` statement.
@@ -71,7 +71,7 @@ pg-mcp-governance-guard compare-parity --lean-bin lean/.lake/build/bin/pg_guard_
 pg-mcp-governance-guard run-comparison
 ```
 
-### Live PostgreSQL 18 Integration (`postgres:18`, 25 Integration Tests / 160 Total)
+### Live PostgreSQL 18 Integration (`postgres:18`, 26 Integration Tests / 161 Total)
 
 ```sh
 docker run -d --rm --name pg18-guard --memory=512m \

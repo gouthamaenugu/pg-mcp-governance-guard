@@ -1,11 +1,18 @@
 """Requires a disposable postgres database on PG18 and a superuser fixture DSN."""
 
+import asyncio
+import json
 import os
+import shutil
+import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 import pytest
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 from psycopg.conninfo import make_conninfo
 
 from pg_mcp_governance_guard import executor as execution
@@ -169,4 +176,97 @@ def test_retrieval_cancellation_releases_session(fixture):
     assert Executor(dsn, snapshot).execute(clean, "role_support_ro")["rows"] == [
         {"id": 1},
         {"id": 2},
+    ]
+
+
+def test_installed_stdio_retrieval_cancellation_releases_backend(fixture, tmp_path):
+    snapshot, auth_dsn = fixture
+    installed = os.getenv("PG_GUARD_STDIO_BIN") or shutil.which("pg-mcp-governance-guard")
+    args = [] if installed else ["-m", "pg_mcp_governance_guard"]
+    snap_file = tmp_path / "approved.json"
+    snap_file.write_text(json.dumps(snapshot.dump()) + "\n", encoding="utf-8")
+    audit_log = tmp_path / "audit.jsonl"
+    audit_head = tmp_path / "audit.head.json"
+    args += [
+        "serve",
+        "--principal",
+        "support",
+        "--snapshot",
+        str(snap_file),
+        "--audit-log",
+        str(audit_log),
+        "--audit-head",
+        str(audit_head),
+        "--deadline-ms",
+        "450",
+    ]
+    params = StdioServerParameters(
+        command=installed or sys.executable,
+        args=args,
+        env={
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
+            "PG_GUARD_DSN": auth_dsn,
+            "TMPDIR": str(tmp_path),
+        },
+    )
+    aliases = [f"o{i}" for i in range(22)]
+    joins = ", ".join(f"app_public.orders {alias}" for alias in aliases)
+    slow_sql = f"SELECT o0.id, length(lower(o0.customer)) AS n FROM {joins} ORDER BY o0.id DESC"
+
+    observed_pids = []
+    stop_observer = threading.Event()
+
+    def observe():
+        with psycopg.connect(DSN, autocommit=True) as obs:
+            while not stop_observer.is_set():
+                rows = obs.execute(
+                    """
+                    SELECT pid, state, query
+                    FROM pg_stat_activity
+                    WHERE usename = 'mcp_authenticator' AND pid <> pg_backend_pid()
+                    """
+                ).fetchall()
+                for pid, state, query in rows:
+                    if state == "active" and "FETCH" in (query or "").upper():
+                        observed_pids.append(pid)
+                if observed_pids:
+                    return
+                time.sleep(0.02)
+
+    async def exercise():
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            ok = await session.call_tool(
+                "run_governed_query",
+                {"sql": "SELECT id FROM app_public.orders ORDER BY id"},
+            )
+            assert not ok.is_error
+            assert json.loads(ok.content[0].text)["rows"] == [{"id": 1}, {"id": 2}]
+
+            thread = threading.Thread(target=observe, daemon=True)
+            thread.start()
+            timed_out = await session.call_tool("run_governed_query", {"sql": slow_sql})
+            stop_observer.set()
+            thread.join(timeout=2)
+            assert timed_out.is_error and "TIMEOUT" in timed_out.content[0].text
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=15))
+    assert observed_pids, "Expected PG18 observer to catch active FETCH before cancellation"
+    cancelled_pid = observed_pids[0]
+    deadline = time.monotonic() + 2.0
+    with psycopg.connect(DSN, autocommit=True) as obs:
+        while time.monotonic() < deadline:
+            alive = obs.execute(
+                "SELECT 1 FROM pg_stat_activity WHERE pid = %s", (cancelled_pid,)
+            ).fetchall()
+            if not alive:
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError(f"Cancelled backend PID {cancelled_pid} remained active")
+    events = [json.loads(line) for line in audit_log.read_text(encoding="utf-8").splitlines()]
+    assert [(e["auth_decision"], e["exec_outcome"]) for e in events] == [
+        ("ALLOW", "SUCCESS"),
+        ("ALLOW", "TIMEOUT"),
     ]
