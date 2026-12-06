@@ -1,5 +1,10 @@
 # pg-mcp-governance-guard
 
+[![CI](https://github.com/gouthamaenugu/pg-mcp-governance-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/gouthamaenugu/pg-mcp-governance-guard/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Lean 4.35.0](https://img.shields.io/badge/Lean-4.35.0_(Pure_Core)-purple.svg)](lean/lean-toolchain)
+[![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25-10B981.svg)](pyproject.toml)
+
 `pg-mcp-governance-guard` is a formally verified PostgreSQL 18 SQL capability and governance policy kernel over MCP (`stdio`), combining a pure core Lean 4 (`v4.35.0`) authorization kernel, fail-closed `pglast` (`libpg_query` PostgreSQL 18.6) AST normalization, lock-synchronized live catalog verification, native PostgreSQL 18 delegated role containment, and crash-consistent SHA-256 audit logging.
 
 ## Positioning vs. Generic MCP Database Toolboxes
@@ -91,3 +96,13 @@ The live PostgreSQL 18.7 integration suite initializes `mcp_fixture_owner`, revo
 - **AST, Catalog & Size Bounds:** Lean proofs verify privilege and execution-mode containment over normalized IR (`NormalizedIR`) and an approved `CatalogSnapshot`; live execution supports ordinary non-partitioned, non-inherited, non-RLS base tables (`relkind = 'r'`) with approved built-in column types and `ONLY`-scoped table references. While row payloads are bounded pre-wire inside PostgreSQL (`octet_length`), `max_plan_bytes` (`65536` default) is a response-size guard measured on the UTF-8 `EXPLAIN (FORMAT JSON)` string returned by `fetchone()`.
 - **Shared Authenticator Authority:** `mcp_authenticator` holds `SET ROLE` permission across configured delegated roles within its instance; independent isolation between principals relies on launch-bound `session_principal`, `SET LOCAL ROLE`, and `NOINHERIT` zero-direct-privilege enforcement (`RESET ROLE` restores `mcp_authenticator`, after which table reads fail with `permission denied`).
 - **Audit Checkpoint Boundary:** `AuditLog` (`PG_GUARD_AUDIT_LOG`, `PG_GUARD_AUDIT_HEAD`) orders `fsync(log)` -> `fsync(tmp)` -> `os.replace(tmp, head)` -> `fsync(head_dir)` before returning results and heals `partial_tail` or `log_ahead_of_head` crashes while rejecting log-only truncation (`AUDIT_CHAIN_CORRUPT`); defending against joint tampering of both files requires storing `PG_GUARD_AUDIT_HEAD` on separately protected/WORM storage.
+
+## Related Verified Systems
+
+- [`geode-diagnostics-mcp`](https://github.com/gouthamaenugu/geode-diagnostics-mcp) — Lean 4 verified partial-member coverage honesty & read-only Apache Geode diagnostics MCP server
+- [`pg-failover-verify`](https://github.com/gouthamaenugu/pg-failover-verify) — Lean 4 verified PG18/Kafka failover CDC reconciler
+- [`pg-valkey-invalidation`](https://github.com/gouthamaenugu/pg-valkey-invalidation) — Lean 4 verified fenced version-floor cache invalidation protocol & PG18/Redis race reproducer
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

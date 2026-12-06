@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use this software or its Lean 4 formal proofs, please cite it as below."
+type: software
+title: "pg-mcp-governance-guard: Lean 4 Verified PostgreSQL 18 SQL Capability and Governance Guard MCP Server"
+authors:
+  - family-names: "Aenugu"
+    given-names: "Goutham Reddy"
+repository-code: "https://github.com/gouthamaenugu/pg-mcp-governance-guard"
+url: "https://github.com/gouthamaenugu/pg-mcp-governance-guard"
+license: Apache-2.0
+version: "0.1.0"
+date-released: "2026-12-05"
+abstract: "Pure core Lean 4 (v4.35.0) verified PostgreSQL 18 SQL capability and governance guard MCP server with pglast AST normalization, lock-synchronized catalog verification, and crash-consistent audit logging."
