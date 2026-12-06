@@ -1,0 +1,10 @@
+.venv/
+.lake/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+runs/
+dist/
+build/
