@@ -135,3 +135,5 @@ The live PostgreSQL 18.7 integration suite initializes `mcp_fixture_owner`, revo
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
+
+<!-- mcp-name: io.github.gouthamaenugu/pg-mcp-governance-guard -->
