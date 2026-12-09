@@ -4,7 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Lean 4.35.0](https://img.shields.io/badge/Lean-4.35.0_(Pure_Core)-purple.svg)](lean/lean-toolchain)
 [![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25-10B981.svg)](pyproject.toml)
-[![M8ven Score](https://m8ven.ai/badge/mcp/gouthamaenugu/pg-mcp-governance-guard?variant=verified)](https://m8ven.ai/mcp/gouthamaenugu/pg-mcp-governance-guard?s=readme)
+[![M8ven Score](https://m8ven.ai/badge/mcp/gouthamaenugu-pg-mcp-governance-guard-qtd9me?v=f2a98e0be03408aad1a9a99a4653f92a)](https://m8ven.ai/mcp/gouthamaenugu-pg-mcp-governance-guard-qtd9me?s=readme)
 
 `pg-mcp-governance-guard` is a formally verified PostgreSQL 18 SQL capability and governance policy kernel over MCP (`stdio`), combining a pure core Lean 4 (`v4.35.0`) authorization kernel, fail-closed `pglast` (`libpg_query` PostgreSQL 18.6) AST normalization, lock-synchronized live catalog verification, native PostgreSQL 18 delegated role containment, and crash-consistent SHA-256 audit logging.
 
