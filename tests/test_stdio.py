@@ -31,7 +31,22 @@ def test_stdio_identity_and_metadata(tmp_path):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             init = await session.initialize()
             assert init.protocol_version == "2025-11-25"
-            assert {t.name for t in (await session.list_tools()).tools} == set(METHODS)
+            tools = (await session.list_tools()).tools
+            assert {t.name for t in tools} == set(METHODS)
+            for tool in tools:
+                assert tool.annotations is not None
+                assert tool.annotations.title
+                assert tool.annotations.read_only_hint is True
+                assert tool.annotations.destructive_hint is False
+                assert tool.annotations.idempotent_hint is True
+                assert tool.annotations.open_world_hint is False
+                wire = tool.annotations.model_dump(by_alias=True, exclude_none=True)
+                assert {
+                    "readOnlyHint": True,
+                    "destructiveHint": False,
+                    "idempotentHint": True,
+                    "openWorldHint": False,
+                }.items() <= wire.items()
             good = await session.call_tool("list_authorized_tools", {})
             assert not good.is_error
             assert "run_governed_query" in good.content[0].text

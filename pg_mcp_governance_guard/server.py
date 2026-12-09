@@ -3,6 +3,7 @@ import sys
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from .catalog import Denied
 from .models import METHODS
@@ -98,7 +99,15 @@ def serve(guard):
         except Denied as exc:
             raise ToolError(str(exc)) from None
 
-    @app.tool()
+    @app.tool(
+        annotations=ToolAnnotations(
+            title="Run Governed Read Query",
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        )
+    )
     def run_governed_query(
         sql: str,
         principal: str | None = None,
@@ -116,7 +125,15 @@ def serve(guard):
             cluster=cluster,
         )
 
-    @app.tool()
+    @app.tool(
+        annotations=ToolAnnotations(
+            title="Explain Query Plan",
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        )
+    )
     def explain_query_plan(
         sql: str,
         principal: str | None = None,
@@ -134,12 +151,28 @@ def serve(guard):
             cluster=cluster,
         )
 
-    @app.tool()
+    @app.tool(
+        annotations=ToolAnnotations(
+            title="List Authorized Tools",
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        )
+    )
     def list_authorized_tools(principal: str | None = None, tool_id: str | None = None) -> dict:
         """List methods authorized for the bound principal."""
         return dispatch("list_authorized_tools", principal=principal, tool_id=tool_id)
 
-    @app.tool()
+    @app.tool(
+        annotations=ToolAnnotations(
+            title="Verify Audit Log",
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        )
+    )
     def verify_audit_log(
         principal: str | None = None, tool_id: str | None = None, path: str | None = None
     ) -> dict:

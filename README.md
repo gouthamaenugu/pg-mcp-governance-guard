@@ -4,6 +4,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Lean 4.35.0](https://img.shields.io/badge/Lean-4.35.0_(Pure_Core)-purple.svg)](lean/lean-toolchain)
 [![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25-10B981.svg)](pyproject.toml)
+[![M8ven Score](https://m8ven.ai/badge/mcp/gouthamaenugu/pg-mcp-governance-guard?variant=verified)](https://m8ven.ai/mcp/gouthamaenugu/pg-mcp-governance-guard?s=readme)
 
 `pg-mcp-governance-guard` is a formally verified PostgreSQL 18 SQL capability and governance policy kernel over MCP (`stdio`), combining a pure core Lean 4 (`v4.35.0`) authorization kernel, fail-closed `pglast` (`libpg_query` PostgreSQL 18.6) AST normalization, lock-synchronized live catalog verification, native PostgreSQL 18 delegated role containment, and crash-consistent SHA-256 audit logging.
 
@@ -27,6 +28,34 @@ pg-mcp-governance-guard check-sql --principal support \
 pg-mcp-governance-guard check-sql --principal support --method explain_query_plan \
   "EXPLAIN (ANALYZE, BUFFERS) DELETE FROM app_public.orders"
 # -> {"decision": "DENY", "denied_reasons": ["explain_options"], "effective_cap": "None", "execution_mode": "Denied", "exit_code": 1, ...}
+```
+
+### MCP Tools & Client Configuration (`stdio`)
+
+All four exposed tools declare explicit MCP `2025-11-25` `ToolAnnotations` (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`):
+
+| Tool | Capability Ceiling | Purpose |
+| --- | --- | --- |
+| `run_governed_query` | `ReadOnly` (`ReadOnlySelect`) | Execute an authorized, bounded `SELECT` query inside `BEGIN READ ONLY` + `SET LOCAL ROLE`. |
+| `explain_query_plan` | `PlanOnly` (`PlanOnlyExplainJson`) | Return server-compiled `EXPLAIN (FORMAT JSON)` for an authorized `SELECT` (never `EXPLAIN ANALYZE`). |
+| `list_authorized_tools` | Metadata | Return sorted tool names authorized for the launch-bound `session_principal`. |
+| `verify_audit_log` | Audit | Verify the server-configured SHA-256 hash-chained audit log and checkpoint head. |
+
+Example MCP client (`stdio`) server entry:
+
+```json
+{
+  "mcpServers": {
+    "pg-mcp-governance-guard": {
+      "command": "pg-mcp-governance-guard",
+      "args": ["serve", "--principal", "support", "--snapshot", "/path/to/snapshot.json"],
+      "env": {
+        "PG_GUARD_DSN": "postgresql://mcp_authenticator:...@127.0.0.1:5432/postgres",
+        "PG_GUARD_AUDIT_LOG": "/var/log/pg-guard/audit.jsonl"
+      }
+    }
+  }
+}
 ```
 
 ## Formal Verification Core

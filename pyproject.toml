@@ -1,12 +1,29 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "pg-mcp-governance-guard"
 version = "0.1.0"
+description = "Pure Lean 4 verified PostgreSQL 18 SQL capability and governance guard MCP server"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
+keywords = [
+  "mcp",
+  "model-context-protocol",
+  "postgresql",
+  "sql-security",
+  "formal-verification",
+  "lean4",
+]
 dependencies = ["mcp>=2,<3", "pglast==8.9", "psycopg[binary]>=3.2,<4"]
+
+[project.urls]
+Homepage = "https://github.com/gouthamaenugu/pg-mcp-governance-guard"
+Repository = "https://github.com/gouthamaenugu/pg-mcp-governance-guard"
+Issues = "https://github.com/gouthamaenugu/pg-mcp-governance-guard/issues"
 
 [project.scripts]
 pg-mcp-governance-guard = "pg_mcp_governance_guard.cli:main"
