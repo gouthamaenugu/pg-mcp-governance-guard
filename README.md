@@ -9,6 +9,29 @@
 
 `pg-mcp-governance-guard` is a formally verified PostgreSQL 18 SQL capability and governance policy kernel over MCP (`stdio`), combining a pure core Lean 4 (`v4.35.0`) authorization kernel, fail-closed `pglast` (`libpg_query` PostgreSQL 18.6) AST normalization, lock-synchronized live catalog verification, native PostgreSQL 18 delegated role containment, and crash-consistent SHA-256 audit logging.
 
+## Try It in 10 Seconds (`uvx`, No Docker)
+
+```sh
+# 1. Try bypassing a read-only guard with EXPLAIN (ANALYZE) DELETE:
+uvx pg-mcp-governance-guard check-sql --principal support --method explain_query_plan \
+  "EXPLAIN (ANALYZE, BUFFERS) DELETE FROM app_public.orders"
+# -> DENY ("explain_options"), exit_code: 1
+
+# 2. Run the 9-case adversarial comparison (Naive Prefix: 5 false allows vs. Guard: 0 false allows):
+uvx pg-mcp-governance-guard run-comparison
+```
+
+```mermaid
+flowchart LR
+    Client["MCP Client (Claude / Cursor / Agent)"] -->|stdio JSON-RPC| Guard["Launch-Bound Guard (session_principal)"]
+    Guard --> Parser["pglast PG 18.6 AST Normalizer"]
+    Parser --> Kernel["Lean 4 Verified Policy Kernel (0 sorry, 0 Mathlib)"]
+    Kernel -->|DENY| Audit["fsync SHA-256 Audit Log"]
+    Kernel -->|ALLOW| PG["PG 18 BEGIN READ ONLY + SET LOCAL ROLE + ACCESS SHARE Lock"]
+    PG -->|Bounded rows / JSON plan| Audit
+    Audit --> Client
+```
+
 ## Positioning vs. Generic MCP Database Toolboxes
 
 Tools such as Google's *MCP Toolbox for Databases* focus on YAML-configured SQL templates, connection pooling, and telemetry, treating authorization primarily as deployment configuration. `pg-mcp-governance-guard` runs standalone over MCP (`stdio`) as a **formally verified SQL capability and governance kernel**; a proposed adapter design (not integration-tested against an upstream Toolbox binary) would let an upstream Toolbox deployment delegate requests to it:
@@ -120,6 +143,10 @@ docker rm -f pg18-guard
 ```
 
 The live PostgreSQL 18.7 integration suite initializes `mcp_fixture_owner`, revokes `PUBLIC` database/schema privileges, provisions `NOINHERIT` `mcp_authenticator` with `SET`-only membership to disjoint `role_support_ro` (`app_public.orders` only) and `role_analyst_ro` (`orders` + `order_metrics`), rejects 19 privilege-manifest mutations (unexpected role flags, transitive edges, grants, or object owners), blocks conflicting column renames on locked `ONLY` tables, fails closed on `CATALOG_DRIFT_DENIED`, prevents 1 MiB cell wire allocation via server-side `octet_length` checks (`RESULT_BYTES_EXCEEDED`), enforces row and response-level `max_plan_bytes` caps, and cleans up cancelled queries during lock wait and active execution/retrieval (`TIMEOUT`). See [CI workflow](.github/workflows/ci.yml).
+
+## Try to Break the Guard
+
+Found a SQL bypass, `EXPLAIN` option edge case, writable CTE trick, or AST corner case that slips past the normalizer or policy kernel? Open an issue or PR with a minimal failing SQL test case—see [CONTRIBUTING.md](CONTRIBUTING.md) for adding adversarial test cases and [SECURITY.md](SECURITY.md) for responsible vulnerability reporting.
 
 ## Scope & Trust Boundaries
 
