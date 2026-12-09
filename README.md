@@ -1,6 +1,7 @@
 # pg-mcp-governance-guard
 
 [![CI](https://github.com/gouthamaenugu/pg-mcp-governance-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/gouthamaenugu/pg-mcp-governance-guard/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/pg-mcp-governance-guard.svg)](https://pypi.org/project/pg-mcp-governance-guard/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Lean 4.35.0](https://img.shields.io/badge/Lean-4.35.0_(Pure_Core)-purple.svg)](lean/lean-toolchain)
 [![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25-10B981.svg)](pyproject.toml)
@@ -41,14 +42,14 @@ All four exposed tools declare explicit MCP `2025-11-25` `ToolAnnotations` (`rea
 | `list_authorized_tools` | Metadata | Return sorted tool names authorized for the launch-bound `session_principal`. |
 | `verify_audit_log` | Audit | Verify the server-configured SHA-256 hash-chained audit log and checkpoint head. |
 
-Example MCP client (`stdio`) server entry:
+Example MCP client (`stdio`) server entry (using `uvx` from [PyPI](https://pypi.org/project/pg-mcp-governance-guard/) or an installed `pg-mcp-governance-guard` binary):
 
 ```json
 {
   "mcpServers": {
     "pg-mcp-governance-guard": {
-      "command": "pg-mcp-governance-guard",
-      "args": ["serve", "--principal", "support", "--snapshot", "/path/to/snapshot.json"],
+      "command": "uvx",
+      "args": ["pg-mcp-governance-guard", "serve", "--principal", "support", "--snapshot", "/path/to/snapshot.json"],
       "env": {
         "PG_GUARD_DSN": "postgresql://mcp_authenticator:...@127.0.0.1:5432/postgres",
         "PG_GUARD_AUDIT_LOG": "/var/log/pg-guard/audit.jsonl"
