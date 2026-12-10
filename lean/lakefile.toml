@@ -1,5 +1,5 @@
 name = "PgMcpGuard"
-version = "0.1.0"
+version = "0.1.1"
 defaultTargets = ["PgMcpGuard", "pg_guard_lean"]
 moreLeanArgs = ["-DwarningAsError=true"]
 moreLeancArgs = ["-Os"]

@@ -3,7 +3,7 @@
   "name": "io.github.gouthamaenugu/pg-mcp-governance-guard",
   "title": "PG MCP Governance Guard",
   "description": "Lean 4 verified PostgreSQL 18 SQL capability and governance guard MCP server",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "websiteUrl": "https://github.com/gouthamaenugu/pg-mcp-governance-guard",
   "repository": {
     "url": "https://github.com/gouthamaenugu/pg-mcp-governance-guard",
@@ -13,7 +13,7 @@
     {
       "registryType": "pypi",
       "identifier": "pg-mcp-governance-guard",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
