@@ -10,4 +10,12 @@ url: "https://github.com/gouthamaenugu/pg-mcp-governance-guard"
 license: Apache-2.0
 version: "0.1.1"
 date-released: "2026-12-09"
+doi: "10.5281/zenodo.25036378"
+identifiers:
+  - description: "Concept DOI (all versions — always resolves to latest release on Zenodo)"
+    type: doi
+    value: "10.5281/zenodo.25036378"
+  - description: "Version v0.1.1 archived snapshot on Zenodo"
+    type: doi
+    value: "10.5281/zenodo.25036379"
 abstract: "Pure core Lean 4 (v4.35.0) verified PostgreSQL 18 SQL capability and governance guard MCP server with pglast AST normalization, lock-synchronized catalog verification, and crash-consistent audit logging."
